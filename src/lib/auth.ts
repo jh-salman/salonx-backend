@@ -1,25 +1,93 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { bearer, twoFactor } from "better-auth/plugins";
+import { bearer, phoneNumber } from "better-auth/plugins";
+import type { GenericEndpointContext } from "@better-auth/core";
+import { APIError } from "@better-auth/core/error";
 import { prisma } from "./prisma.js";
 import { env } from "../config/env.js";
+import { isUsaE164 } from "./phone-us.js";
+
+/** CORS app origins + API origin (Postman/curl often send `Origin: <BETTER_AUTH_URL>`). */
+const trustedOrigins = [
+  ...new Set([
+    ...env.CORS_ORIGINS,
+    new URL(env.BETTER_AUTH_URL).origin,
+  ]),
+];
 
 /**
- * Multi-tenant workspaces use `Salon` + `SalonMembership` in Prisma (not Better Auth's organization plugin),
- * so invites and roles stay app-controlled. Auth here: sessions, email/password, bearer tokens, 2FA.
+ * Multi-tenant: `Salon` + `SalonMembership` stay app-controlled.
+ * Sign-up: POST /api/v1/auth/signup (email + password + phone). Sign-in: phone OTP only (password stored, not used for session).
  */
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.BETTER_AUTH_URL,
-  trustedOrigins: env.CORS_ORIGINS,
+  trustedOrigins,
   emailAndPassword: {
-    enabled: true,
+    enabled: false,
   },
   plugins: [
     bearer(),
-    twoFactor({
-      issuer: "Salon X",
+    phoneNumber({
+      otpLength: 6,
+      expiresIn: 300,
+      allowedAttempts: 5,
+      phoneNumberValidator: async (phoneNumber) => isUsaE164(phoneNumber),
+      sendOTP: async ({ phoneNumber, code }, ctx) => {
+        const registered = await prisma.user.findFirst({
+          where: { phoneNumber },
+        });
+        if (!registered) {
+          await ctx.context.internalAdapter.deleteVerificationByIdentifier(
+            phoneNumber,
+          );
+          throw APIError.from("BAD_REQUEST", {
+            code: "PHONE_NOT_REGISTERED",
+            message: "Sign up first at POST /api/v1/auth/signup before requesting an OTP.",
+          });
+        }
+        if (env.NODE_ENV === "development") {
+          console.log(
+            `[auth:otp] POST /api/auth/phone-number/send-otp → phone=${phoneNumber} otp=${code} — dev: paste this OTP into verify (no demo bypass; configure SMS in production)`,
+          );
+        } else {
+          console.log(`[auth:otp] sent to=${phoneNumber} (code not logged in production)`);
+        }
+      },
+      verifyOTP: async ({ phoneNumber, code }, ctx) => {
+        return verifyOtpLikeInternal({ phoneNumber, code }, ctx);
+      },
+      /** No auto user creation on verify — users must register via /api/v1/auth/signup first. */
+      callbackOnVerification: async ({ user }) => {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { emailVerified: true },
+        });
+      },
     }),
   ],
 });
+
+/** Mirrors Better Auth internal OTP check when `verifyOTP` is overridden. */
+async function verifyOtpLikeInternal(
+  { phoneNumber, code }: { phoneNumber: string; code: string },
+  ctx: GenericEndpointContext,
+): Promise<boolean> {
+  const otp = await ctx.context.internalAdapter.findVerificationValue(phoneNumber);
+  if (!otp) return false;
+  if (otp.expiresAt < new Date()) return false;
+
+  const [otpValue, attemptsStr] = otp.value.split(":");
+  const allowedAttempts = 5;
+  const attempts = attemptsStr ? parseInt(attemptsStr, 10) : 0;
+  if (attempts >= allowedAttempts) return false;
+
+  if (otpValue !== code) {
+    await ctx.context.internalAdapter.updateVerificationByIdentifier(phoneNumber, {
+      value: `${otpValue}:${attempts + 1}`,
+    });
+    return false;
+  }
+  return true;
+}

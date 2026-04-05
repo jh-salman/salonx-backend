@@ -1,0 +1,129 @@
+{
+  "info": {
+    "name": "SalonX API (local)",
+    "description": "Sign-up: POST /api/v1/auth/signup. Login step 1: POST send-otp { phoneNumber } — dev: copy `otp=` from API console (no demo bypass). Step 2: verify with that code. Use `Origin: {{origin}}` when cookies are sent.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "origin", "value": "http://localhost:4000" },
+    { "key": "phone", "value": "+15551234567" },
+    { "key": "otpCode", "value": "000000" },
+    { "key": "signupEmail", "value": "you@example.com" },
+    { "key": "signupPassword", "value": "password12" },
+    { "key": "signupName", "value": "Test User" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health"
+          }
+        },
+        {
+          "name": "GET /health/ready",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health/ready"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "description": "Signup first (v1), then Better Auth OTP for session.",
+      "item": [
+        {
+          "name": "GET /api/v1/auth/mode",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/mode"
+          },
+          "description": "Server contract: signup path, OTP, phone rules."
+        },
+        {
+          "name": "POST /api/v1/auth/signup",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{signupEmail}}\",\n  \"password\": \"{{signupPassword}}\",\n  \"phoneNumber\": \"{{phone}}\",\n  \"name\": \"{{signupName}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/signup"
+          },
+          "description": "Creates user + password hash. No session until OTP verify."
+        },
+        {
+          "name": "1. POST send-otp",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phoneNumber\": \"{{phone}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/phone-number/send-otp"
+          },
+          "description": "Registered phone only. Dev: OTP is printed on the server console — no fixed demo code."
+        },
+        {
+          "name": "2. POST verify — OTP login",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phoneNumber\": \"{{phone}}\",\n  \"code\": \"{{otpCode}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/phone-number/verify"
+          },
+          "description": "Session + token. Paste `otpCode` from server log after send-otp."
+        }
+      ]
+    },
+    {
+      "name": "Session",
+      "item": [
+        {
+          "name": "GET /api/auth/get-session",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Origin", "value": "{{origin}}" }],
+            "url": "{{baseUrl}}/api/auth/get-session"
+          },
+          "description": "After verify, cookies or Bearer."
+        },
+        {
+          "name": "POST /api/auth/sign-out",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Origin", "value": "{{origin}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/api/auth/sign-out"
+          },
+          "description": "Sign out (session cookie). Requires Content-Type: application/json (server also defaults this for /api/auth POST)."
+        }
+      ]
+    }
+  ]
+}
