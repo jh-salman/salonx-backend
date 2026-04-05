@@ -24,6 +24,8 @@ model User {
   /// Better Auth phone-number plugin (E.164, e.g. +15551234567)
   phoneNumber          String? @unique
   phoneNumberVerified  Boolean @default(false)
+  /// Last successful send-otp (60s minimum gap before next send).
+  lastOtpSentAt        DateTime?
   /// Better Auth two-factor plugin (see `TwoFactor` model)
   twoFactorEnabled Boolean @default(false)
   createdAt     DateTime @default(now())

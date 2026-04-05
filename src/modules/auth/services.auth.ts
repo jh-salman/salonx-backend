@@ -1,6 +1,6 @@
 /** Public contract for clients (Expo). */
 export const authMode = {
-  version: 3,
+  version: 4,
   /** Password is stored at signup; session login is OTP-only (no email/password sign-in). */
   password: {
     atSignup: true,
@@ -15,6 +15,8 @@ export const authMode = {
   otp: {
     length: 6,
     ttlSeconds: 300,
+    /** Minimum seconds between send-otp requests per phone (enforced server-side). */
+    resendCooldownSeconds: 60,
     delivery: "sms",
     /** No static demo code — only the OTP from send-otp (SMS in prod, or server console in dev). */
     noDemoBypass: true,

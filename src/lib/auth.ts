@@ -7,6 +7,9 @@ import { prisma } from "./prisma.js";
 import { env } from "../config/env.js";
 import { isUsaE164 } from "./phone-us.js";
 
+/** Minimum seconds between send-otp calls per phone (server + app should match). */
+const OTP_RESEND_GAP_MS = 60_000;
+
 /** CORS app origins + API origin (Postman/curl often send `Origin: <BETTER_AUTH_URL>`). */
 const trustedOrigins = [
   ...new Set([
@@ -47,6 +50,20 @@ export const auth = betterAuth({
             message: "Sign up first at POST /api/v1/auth/signup before requesting an OTP.",
           });
         }
+        const last = registered.lastOtpSentAt;
+        if (last) {
+          const elapsed = Date.now() - last.getTime();
+          if (elapsed < OTP_RESEND_GAP_MS) {
+            const waitSec = Math.ceil((OTP_RESEND_GAP_MS - elapsed) / 1000);
+            await ctx.context.internalAdapter.deleteVerificationByIdentifier(
+              phoneNumber,
+            );
+            throw APIError.from("TOO_MANY_REQUESTS", {
+              code: "OTP_RESEND_TOO_SOON",
+              message: `Wait ${waitSec} seconds before requesting a new code.`,
+            });
+          }
+        }
         if (env.NODE_ENV === "development") {
           console.log(
             `[auth:otp] POST /api/auth/phone-number/send-otp → phone=${phoneNumber} otp=${code} — dev: paste this OTP into verify (no demo bypass; configure SMS in production)`,
@@ -54,6 +71,10 @@ export const auth = betterAuth({
         } else {
           console.log(`[auth:otp] sent to=${phoneNumber} (code not logged in production)`);
         }
+        await prisma.user.update({
+          where: { id: registered.id },
+          data: { lastOtpSentAt: new Date() },
+        });
       },
       verifyOTP: async ({ phoneNumber, code }, ctx) => {
         return verifyOtpLikeInternal({ phoneNumber, code }, ctx);
