@@ -5,6 +5,13 @@ const app = createApp();
 
 const server = app.listen(env.PORT, () => {
   console.log(`Salon X API listening on port ${env.PORT} (${env.NODE_ENV})`);
+  if (env.RESEND_API_KEY) {
+    console.log(
+      "[invites] Resend is configured — member invite emails will be sent (check Resend dashboard if delivery fails).",
+    );
+  } else {
+    console.log("[invites] RESEND_API_KEY not set — invite rows are created but no email is sent.");
+  }
 });
 
 function shutdown(signal: string) {

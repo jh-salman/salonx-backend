@@ -54,6 +54,17 @@ model User {
   orgMembers                 Member[]
   orgInvitationsSent         Invitation[] @relation("InvitationInviter")
 
+  /// Stripe Connect account id (solo stylist / direct payouts).
+  stripeConnectAccountId String?
+
+  commissionConfigs           CommissionConfig[]
+  stylistServiceCommissions   StylistServiceCommission[]
+  stylistProductCommissions   StylistProductCommission[]
+  paymentLogsAsStylist        PaymentLog[]                @relation("PaymentLogStylist")
+  checkoutLinesAsStylist      CheckoutLineItem[]          @relation("CheckoutLineStylist")
+  appointmentsAsPrimaryStylist Appointment[]            @relation("AppointmentPrimaryStylist")
+  waitlistPreferred           WaitlistEntry[]             @relation("WaitlistPreferredStylist")
+
   @@unique([email])
   @@map("user")
 }
@@ -205,6 +216,16 @@ model Salon {
 
   /// Billing / tier (Free vs Pro).
   plan SalonPlan @default(FREE)
+
+  /// Stripe Connect for salon / owner (team payouts).
+  stripeConnectAccountId String?
+
+  commissionConfigs         CommissionConfig[]
+  stylistServiceCommissions StylistServiceCommission[]
+  stylistProductCommissions   StylistProductCommission[]
+  payoutPeriods               PayoutPeriod[]
+  paymentLogs                 PaymentLog[]
+  waitlistEntries             WaitlistEntry[]
 }
 
 enum SalonPlan {
@@ -232,6 +253,8 @@ model SalonMembership {
 
   @@unique([salonId, userId])
   @@index([userId])
+
+  commissionConfigs CommissionConfig[]
 }
 
 // -----------------------------
@@ -248,11 +271,15 @@ model Client {
 
   notes String?
 
+  /// Stripe Customer id (card on file), optional.
+  stripeCustomerId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   appointments Appointment[]
   clientNotes  ClientNote[]
+  waitlistEntries WaitlistEntry[]
 
   @@index([salonId, fullName])
   @@index([salonId, phone])
@@ -299,6 +326,9 @@ model Service {
 
   appointmentServices AppointmentService[]
   stylistAssignments  StylistAssignedService[]
+  stylistServiceCommissions StylistServiceCommission[]
+  checkoutLineItems         CheckoutLineItem[]
+  waitlistEntries           WaitlistEntry[]
 
   @@index([salonId, name])
   @@index([assignedUserId])
@@ -324,6 +354,8 @@ model Product {
 
   usedInVisits        AppointmentProductUsed[]
   recommendedInVisits AppointmentProductRecommendation[]
+  stylistProductCommissions StylistProductCommission[]
+  checkoutLineItems         CheckoutLineItem[]
 
   @@index([salonId, brand])
   @@index([salonId, name])
@@ -351,6 +383,10 @@ model Appointment {
 
   bookingNotes String?
 
+  /// Primary stylist for the visit (booking / commission); optional.
+  primaryStylistId String?
+  primaryStylist   User?   @relation("AppointmentPrimaryStylist", fields: [primaryStylistId], references: [id], onDelete: SetNull)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -361,11 +397,13 @@ model Appointment {
   enhancement              AppointmentEnhancement?
   nextVisitPlan            AppointmentNextVisitPlan?
   checkout                 Checkout?
+  paymentLogs              PaymentLog[]
 
   @@index([salonId, startAt])
   @@index([clientId, startAt])
   @@index([status])
   @@index([seriesId])
+  @@index([primaryStylistId])
 }
 
 enum AppointmentStatus {
@@ -489,14 +527,249 @@ model Checkout {
   totalCents    Int @default(0)
   status        CheckoutStatus @default(PENDING)
 
+  /// Stripe PaymentIntent id after card charge (optional).
+  stripePaymentIntentId String?
+  /// Stripe Charge id (optional).
+  stripeChargeId        String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  lineItems   CheckoutLineItem[]
+  paymentLogs PaymentLog[]
 }
 
 enum CheckoutStatus {
   PENDING
   PAID
   VOID
+}
+
+// -----------------------------------------------------------------------------
+// Commissions, checkout lines, ledger, payouts, Stripe idempotency, waitlist
+// -----------------------------------------------------------------------------
+
+/// Per stylist × salon default rates; optional per-service overrides in `StylistServiceCommission`.
+model CommissionConfig {
+  id        String @id @default(cuid())
+  salonId   String
+  salon     Salon  @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Optional link to membership row for integrity checks.
+  membershipId String?
+  membership   SalonMembership? @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+
+  /// Basis points: 1500 = 15.00%.
+  defaultServiceCommissionBps Int
+  defaultRetailCommissionBps    Int?
+
+  /// When true, use `defaultServiceCommissionBps` for every service unless an override row exists.
+  applySameRateToAllServices Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([salonId, userId])
+  @@index([membershipId])
+}
+
+model StylistServiceCommission {
+  id        String @id @default(cuid())
+  salonId   String
+  salon     Salon   @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  serviceId String
+  service   Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  commissionBps Int
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([salonId, userId, serviceId])
+  @@index([salonId, userId])
+}
+
+model StylistProductCommission {
+  id        String @id @default(cuid())
+  salonId   String
+  salon     Salon   @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  commissionBps Int
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([salonId, userId, productId])
+  @@index([salonId, userId])
+}
+
+enum PayoutPeriodStatus {
+  OPEN
+  LOCKED
+  PAID
+}
+
+model PayoutPeriod {
+  id      String @id @default(cuid())
+  salonId String
+  salon   Salon  @relation(fields: [salonId], references: [id], onDelete: Cascade)
+
+  label    String?
+  startsAt DateTime
+  endsAt   DateTime
+  status   PayoutPeriodStatus @default(OPEN)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  paymentLogs PaymentLog[]
+
+  @@index([salonId, startsAt])
+}
+
+enum CheckoutLineKind {
+  SERVICE
+  PRODUCT
+  FEE
+  TIP
+  OTHER
+}
+
+model CheckoutLineItem {
+  id          String   @id @default(cuid())
+  checkoutId  String
+  checkout    Checkout @relation(fields: [checkoutId], references: [id], onDelete: Cascade)
+
+  kind CheckoutLineKind
+
+  serviceId String?
+  service   Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  nameSnapshot   String
+  quantity       Int    @default(1)
+  unitAmountCents Int
+  lineTotalCents  Int
+
+  assignedStylistId String?
+  assignedStylist   User?   @relation("CheckoutLineStylist", fields: [assignedStylistId], references: [id], onDelete: SetNull)
+
+  orderIndex Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  paymentLogs PaymentLog[]
+
+  @@index([checkoutId, orderIndex])
+}
+
+enum PaymentCategory {
+  SERVICE
+  RETAIL
+  TIP
+  CASH_SERVICE
+  OTHER_DIGITAL
+  OTHER
+}
+
+enum PaymentLineSource {
+  STRIPE
+  CASH
+  MANUAL
+  ADJUSTMENT
+}
+
+/// Ledger line: every monetary movement for reporting & commission.
+model PaymentLog {
+  id      String @id @default(cuid())
+  salonId String
+  salon   Salon  @relation(fields: [salonId], references: [id], onDelete: Cascade)
+
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  checkoutId String?
+  checkout   Checkout? @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
+
+  checkoutLineItemId String?
+  checkoutLineItem   CheckoutLineItem? @relation(fields: [checkoutLineItemId], references: [id], onDelete: SetNull)
+
+  category      PaymentCategory
+  amountCents   Int
+  isTip         Boolean @default(false)
+  currency      String  @default("usd")
+
+  stylistId String?
+  stylist   User?   @relation("PaymentLogStylist", fields: [stylistId], references: [id], onDelete: SetNull)
+
+  commissionBpsApplied   Int?
+  commissionAmountCents    Int?
+
+  payoutPeriodId String?
+  payoutPeriod   PayoutPeriod? @relation(fields: [payoutPeriodId], references: [id], onDelete: SetNull)
+
+  recordedAt DateTime @default(now())
+  source     PaymentLineSource
+
+  externalRef String?
+
+  createdAt DateTime @default(now())
+
+  @@index([salonId, recordedAt])
+  @@index([appointmentId])
+  @@index([checkoutId])
+  @@index([stylistId, salonId])
+  @@index([payoutPeriodId])
+}
+
+/// Idempotent Stripe webhook processing (dedupe by event id).
+model ProcessedStripeEvent {
+  id             String   @id @default(cuid())
+  stripeEventId  String   @unique
+  type           String
+  receivedAt     DateTime @default(now())
+  payloadHash    String?
+}
+
+enum WaitlistStatus {
+  PENDING
+  CONTACTED
+  CONVERTED
+  CANCELLED
+}
+
+model WaitlistEntry {
+  id      String @id @default(cuid())
+  salonId String
+  salon   Salon  @relation(fields: [salonId], references: [id], onDelete: Cascade)
+
+  clientId String?
+  client   Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  serviceId String?
+  service   Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  preferredStylistId String?
+  preferredStylist   User?   @relation("WaitlistPreferredStylist", fields: [preferredStylistId], references: [id], onDelete: SetNull)
+
+  status WaitlistStatus @default(PENDING)
+  note   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([salonId, status])
+  @@index([clientId])
 }
 
 // =============================================================================

@@ -15,7 +15,7 @@ import { createErrorHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { requireAuth } from "./middleware/require-auth.js";
-import { requireSalonMembership } from "./middleware/require-salon.js";
+import { requireSalonMembership, requireSalonRoles } from "./middleware/require-membership.js";
 import { healthRoutes } from "./modules/health/routes.health.js";
 import { authModeRoutes } from "./modules/auth/routes.auth.js";
 import { userRoutes } from "./modules/user/routes.user.js";
@@ -31,6 +31,7 @@ import { workspaceRoutes } from "./modules/workspace/routes.workspace.js";
 import { preferencesRoutes } from "./modules/preferences/routes.preferences.js";
 import { workScheduleRoutes } from "./modules/work-schedule/routes.work-schedule.js";
 import { assignedServicesRoutes } from "./modules/assigned-services/routes.assigned-services.js";
+import { invitePublicRoutes } from "./modules/invite/invite-public.routes.js";
 
 function createLogger() {
   if (env.NODE_ENV === "development") {
@@ -100,6 +101,9 @@ export function createApp() {
 
   app.use("/health", healthRoutes);
 
+  /** Public invite landing (HTTPS link in emails → deep link to app) */
+  app.use(invitePublicRoutes());
+
   app.use("/api/auth", toNodeHandler(auth));
 
   const v1Limiter = rateLimit({
@@ -116,7 +120,13 @@ export function createApp() {
 
   v1.use("/me", requireAuth, userRoutes);
   v1.use("/salons", requireAuth, salonRoutes);
-  v1.use("/salon", requireAuth, requireSalonMembership, salonSettingsRoutes);
+  v1.use(
+    "/salon",
+    requireAuth,
+    requireSalonMembership,
+    requireSalonRoles("OWNER", "ADMIN"),
+    salonSettingsRoutes,
+  );
 
   v1.use("/appointments", requireAuth, requireSalonMembership, appointmentRoutes);
   v1.use("/clients", requireAuth, requireSalonMembership, clientRoutes);

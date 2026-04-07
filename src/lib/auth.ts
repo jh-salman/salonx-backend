@@ -10,6 +10,7 @@ import {
   syncSalonAfterOrganizationCreated,
   syncSalonMembershipAfterInvitationAccepted,
 } from "./auth-org-sync.js";
+import { sendOrganizationInvitationEmail } from "./send-org-invite-email.js";
 
 /** Minimum seconds between send-otp calls per phone (server + app should match). */
 const OTP_RESEND_GAP_MS = 60_000;
@@ -37,12 +38,16 @@ export const auth = betterAuth({
   plugins: [
     bearer(),
     organization({
+      requireEmailVerificationOnInvitation:
+        env.REQUIRE_EMAIL_VERIFICATION_ON_INVITE === true,
       sendInvitationEmail: async (data) => {
-        if (env.NODE_ENV === "development") {
-          console.log(
-            `[auth:org-invite] id=${data.id} email=${data.email} org=${data.organization.name} — POST /api/auth/organization/accept-invitation with { invitationId }`,
-          );
-        }
+        await sendOrganizationInvitationEmail({
+          id: data.id,
+          email: data.email,
+          role: data.role,
+          organization: data.organization,
+          inviter: data.inviter,
+        });
       },
       organizationHooks: {
         afterCreateOrganization: async ({ organization, user }) => {

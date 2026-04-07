@@ -19,6 +19,26 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "1" || v === "true"),
+  /** Resend API key — when set, org invite emails are sent via https://resend.com */
+  RESEND_API_KEY: z
+    .string()
+    .optional()
+    .transform((s) => (s?.trim() ? s.trim() : undefined)),
+  /** From address for invites, e.g. `SalonX <invite@yourdomain.com>` (domain must be verified in Resend) */
+  INVITE_EMAIL_FROM: z
+    .string()
+    .optional()
+    .transform((s) => (s?.trim() ? s.trim() : undefined)),
+  /** Overrides `EXPO_APP_URL_SCHEME` in `invite-app-scheme.ts` if set (must match app `scheme`) */
+  INVITE_APP_SCHEME: z
+    .string()
+    .optional()
+    .transform((s) => (s?.trim() ? s.trim() : undefined)),
+  /** If true, accepting an org invite requires `user.emailVerified` (Better Auth org plugin) */
+  REQUIRE_EMAIL_VERIFICATION_ON_INVITE: z
+    .string()
+    .optional()
+    .transform((v) => v === "1" || v === "true"),
 });
 
 export const env = envSchema.parse(process.env);

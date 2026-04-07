@@ -7,17 +7,11 @@ const patchSchema = z.object({
   plan: z.enum(["FREE", "PRO"]),
 });
 
-const CAN_EDIT = new Set(["OWNER", "ADMIN"]);
-
 export const salonSettingsController = {
   async patch(req: Request, res: Response) {
     const salonId = req.salonId;
-    const role = req.salonRole;
     if (!salonId) {
       throw new HttpError(500, "INTERNAL", "Missing salon after middleware");
-    }
-    if (!role || !CAN_EDIT.has(role)) {
-      throw new HttpError(403, "FORBIDDEN", "Only owners and admins can change salon plan");
     }
 
     const parsed = patchSchema.safeParse(req.body);
