@@ -1,8 +1,5 @@
 /**
- * Bundled entry for Vercel — default export is the Express app (no `listen()`).
- * Built to `api/server.mjs` via tsup.
+ * Spec alias — app factory lives in `app.ts`; process entry is `index.ts`.
+ * Import `createApp` from here if you prefer a `server` module name.
  */
-import { createApp } from "./app.js";
-
-const app = createApp();
-export default app;
+export { createApp } from "./app.js";

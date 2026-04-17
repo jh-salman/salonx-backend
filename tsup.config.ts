@@ -16,7 +16,7 @@ export default defineConfig([
     sourcemap: true,
   },
   {
-    entry: ["src/index.ts"],
+    entry: ["src/index.ts", "src/worker.ts"],
     format: ["esm"],
     platform: "node",
     target: "node20",

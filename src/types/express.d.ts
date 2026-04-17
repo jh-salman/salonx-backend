@@ -6,6 +6,10 @@ export type AuthPayload = {
     userId: string;
     expiresAt: Date;
     token: string;
+    /** Better Auth organization plugin — active workspace org id. */
+    activeOrganizationId?: string | null;
+    /** Optional explicit salon tenant (mirrors `Session.activeSalonId` in DB). */
+    activeSalonId?: string | null;
   };
   user: {
     id: string;

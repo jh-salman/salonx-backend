@@ -23,7 +23,7 @@ import { salonRoutes } from "./modules/salon/routes.salon.js";
 import { salonSettingsRoutes } from "./modules/salon/settings.routes.js";
 import { appointmentRoutes } from "./modules/appointment/routes.appointment.js";
 import { clientRoutes } from "./modules/client/routes.client.js";
-import { serviceRoutes } from "./modules/service/routes.service.js";
+import { serviceRoutes, servicePublicRoutes } from "./modules/service/routes.service.js";
 import { productRoutes } from "./modules/product/routes.product.js";
 import { checkoutRoutes } from "./modules/checkout/routes.checkout.js";
 import { businessRoutes } from "./modules/business/routes.business.js";
@@ -32,6 +32,10 @@ import { preferencesRoutes } from "./modules/preferences/routes.preferences.js";
 import { workScheduleRoutes } from "./modules/work-schedule/routes.work-schedule.js";
 import { assignedServicesRoutes } from "./modules/assigned-services/routes.assigned-services.js";
 import { invitePublicRoutes } from "./modules/invite/invite-public.routes.js";
+import { uploadRoutes } from "./modules/upload/routes.upload.js";
+import { mountBrainEngineRoutes } from "./modules/brain-engines.mount.js";
+import { mountGhostNotesSessionRoutes } from "./modules/ghost-notes-sessions.mount.js";
+import { mountGhostNotesAiRoutes } from "./modules/ghost-notes-ai.mount.js";
 
 function createLogger() {
   if (env.NODE_ENV === "development") {
@@ -118,6 +122,8 @@ export function createApp() {
 
   v1.use("/auth", authModeRoutes);
 
+  v1.use("/public", servicePublicRoutes);
+
   v1.use("/me", requireAuth, userRoutes);
   v1.use("/salons", requireAuth, salonRoutes);
   v1.use(
@@ -138,6 +144,16 @@ export function createApp() {
   v1.use("/preferences", requireAuth, requireSalonMembership, preferencesRoutes);
   v1.use("/work-schedule", requireAuth, requireSalonMembership, workScheduleRoutes);
   v1.use("/assigned-services", requireAuth, requireSalonMembership, assignedServicesRoutes);
+  v1.use("/uploads", requireAuth, requireSalonMembership, uploadRoutes);
+
+  /** Ghost Notes — `/api/sessions/*` + `/api/v1/sessions/*` (session id === appointment id). */
+  mountGhostNotesSessionRoutes(app, v1, v1Limiter);
+
+  /** Ghost Notes AI — `/api/ai/*` + `/api/v1/ai/*`. */
+  mountGhostNotesAiRoutes(app, v1, v1Limiter);
+
+  /** Brain `/pulse` — `/api/<engine>/pulse` + `/api/v1/<engine>/pulse` (see developer update note). */
+  mountBrainEngineRoutes(app, v1, v1Limiter);
 
   app.use("/api/v1", v1);
 

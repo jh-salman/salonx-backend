@@ -7,19 +7,50 @@ import { asyncHandler } from "./async-handler.js";
 export const SALON_HEADER = "x-salon-id";
 
 /**
- * Requires `Authorization` (via `requireAuth`) + `x-salon-id` + a `SalonMembership` row for this user.
+ * Requires `Authorization` (via `requireAuth`) + tenant salon + a `SalonMembership` row for this user.
+ * Resolves salon: **`x-salon-id` header wins** when present; otherwise `session.activeSalonId`, else
+ * the salon linked to `session.activeOrganizationId` (see `POST .../organization/set-active`).
  * Sets `req.salonId` and `req.salonRole`.
  */
 export const requireSalonMembership: RequestHandler = asyncHandler(async (req, _res, next) => {
-  const salonId = (req.get(SALON_HEADER) ?? "").trim();
-
-  if (!salonId) {
-    throw new HttpError(400, "SALON_REQUIRED", `Missing ${SALON_HEADER} header`);
-  }
-
   const userId = req.auth?.user.id;
   if (!userId) {
     throw new HttpError(401, "UNAUTHORIZED", "Authentication required");
+  }
+
+  const fromHeader = (req.get(SALON_HEADER) ?? "").trim();
+  let salonId = fromHeader;
+
+  if (!salonId) {
+    const sessionId = req.auth?.session.id;
+    if (!sessionId) {
+      throw new HttpError(400, "SALON_REQUIRED", "Missing session");
+    }
+
+    const row = await prisma.session.findUnique({
+      where: { id: sessionId },
+      select: { activeSalonId: true, activeOrganizationId: true },
+    });
+    if (!row) {
+      throw new HttpError(400, "SALON_REQUIRED", "Missing session");
+    }
+
+    salonId = (row.activeSalonId ?? "").trim();
+    if (!salonId && row.activeOrganizationId) {
+      const salon = await prisma.salon.findUnique({
+        where: { organizationId: row.activeOrganizationId },
+        select: { id: true },
+      });
+      salonId = salon?.id ?? "";
+    }
+  }
+
+  if (!salonId) {
+    throw new HttpError(
+      400,
+      "SALON_REQUIRED",
+      `Missing tenant salon: send ${SALON_HEADER} or call organization set-active (active org → salon)`,
+    );
   }
 
   const membership = await prisma.salonMembership.findUnique({

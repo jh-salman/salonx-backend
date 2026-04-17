@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "SalonX API (local)",
-    "description": "**Flow:** `POST /api/v1/auth/signup` → `POST /api/auth/phone-number/send-otp` (dev: copy `otp=` from API log) → `POST /api/auth/phone-number/verify` → copy `token` into collection var `bearerToken`. **Orgs:** `POST /organization/create` returns an org; set `organizationId`. **Salon:** after org sync, call `GET /api/v1/workspace` with `x-salon-id` (use id from response or DB). Use `Origin: {{origin}}` when testing cookies; Bearer works for mobile/Postman.\n\nOrganization routes match Better Auth `organization` plugin (see `better-auth` package). `addMember` may be server-only in some versions—use `invite-member` for normal flows.",
+    "description": "**Flow:** `POST /api/v1/auth/signup` → `POST /api/auth/phone-number/send-otp` (dev: copy `otp=` from API log) → `POST /api/auth/phone-number/verify` → copy `token` into collection var `bearerToken`. **Orgs:** `POST /organization/create` → save `organizationId` → **`POST /api/auth/organization/set-active`** so tenant APIs resolve the salon from the active org (no `x-salon-id` in this collection). **Optional:** mobile apps may send `x-salon-id` to override. **Salon:** `GET /api/v1/me/salons` lists salons; for public catalog set `salonSlug` from `Salon.slug`. **Services:** tenant CRUD = Bearer + active org; public GET = `/api/v1/public/...` (no auth). Use `Origin: {{origin}}` when testing cookies.\n\nOrganization routes match Better Auth `organization` plugin (see `better-auth` package). `addMember` may be server-only in some versions—use `invite-member` for normal flows.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -16,7 +16,12 @@
     { "key": "salonId", "value": "" },
     { "key": "organizationId", "value": "" },
     { "key": "invitationId", "value": "" },
-    { "key": "memberId", "value": "" }
+    { "key": "memberId", "value": "" },
+    { "key": "salonSlug", "value": "my-studio-1" },
+    { "key": "serviceId", "value": "" },
+    { "key": "clientId", "value": "" },
+    { "key": "appointmentId", "value": "" },
+    { "key": "stylistUserId", "value": "" }
   ],
   "item": [
     {
@@ -153,7 +158,7 @@
     },
     {
       "name": "Me (auth)",
-      "description": "Bearer only — no `x-salon-id`. Use `GET /me/salons` to map organizations to `salonId` for tenant calls.",
+      "description": "Bearer only. Use `GET /me/salons` to see salons; tenant routes use **active org** via `organization/set-active` (or optional `x-salon-id` from the app).",
       "item": [
         {
           "name": "GET /api/v1/me/salons",
@@ -165,13 +170,130 @@
             ],
             "url": "{{baseUrl}}/api/v1/me/salons"
           },
-          "description": "Salons the user belongs to, with `organizationId` when linked. Copy a `salon.id` into `salonId` for tenant requests."
+          "description": "Salons the user belongs to, with `organizationId` when linked. Call **Organization → set-active** with that `organizationId` before tenant API calls in Postman."
         }
       ]
     },
     {
-      "name": "Tenant (x-salon-id)",
-      "description": "Requires Bearer + `x-salon-id` for a salon the user belongs to (from workspace or synced org).",
+      "name": "Clients",
+      "description": "Tenant-scoped customers. Bearer + active org (session). Optional query on list: `q` (search name/phone), `take` (1–500). Save a `clientId` from list/create for appointments.",
+      "item": [
+        {
+          "name": "GET /api/v1/clients",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/clients?q=&take=100"
+          }
+        },
+        {
+          "name": "POST /api/v1/clients",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Jane Client\",\n  \"phone\": \"+15550001111\",\n  \"notes\": \"Allergic to ammonia\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/clients"
+          }
+        },
+        {
+          "name": "GET /api/v1/clients/:clientId",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/clients/{{clientId}}"
+          }
+        },
+        {
+          "name": "PATCH /api/v1/clients/:clientId",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Jane Q. Client\",\n  \"phone\": \"+15550002222\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/clients/{{clientId}}"
+          }
+        },
+        {
+          "name": "DELETE /api/v1/clients/:clientId",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/clients/{{clientId}}"
+          },
+          "description": "409 if client still has appointments."
+        }
+      ]
+    },
+    {
+      "name": "Work schedule",
+      "description": "`StylistWeeklyAvailability` — weekly hours per member per salon. Times are HH:mm strings in the salon’s timezone (`Salon.timezone`). **PUT** replaces all rows for the signed-in user (0–7 days). **GET …/members/:userId** is OWNER/ADMIN only.",
+      "item": [
+        {
+          "name": "GET /api/v1/work-schedule/me",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/work-schedule/me"
+          }
+        },
+        {
+          "name": "PUT /api/v1/work-schedule/me",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"days\": [\n    { \"dayOfWeek\": \"MON\", \"available\": true, \"startTime\": \"09:00\", \"endTime\": \"17:00\" },\n    { \"dayOfWeek\": \"TUE\", \"available\": true, \"startTime\": \"10:00\", \"endTime\": \"18:00\" },\n    { \"dayOfWeek\": \"WED\", \"available\": false },\n    { \"dayOfWeek\": \"THU\", \"available\": true, \"startTime\": \"09:00\", \"endTime\": \"17:00\" },\n    { \"dayOfWeek\": \"FRI\", \"available\": true, \"startTime\": \"09:00\", \"endTime\": \"17:00\" },\n    { \"dayOfWeek\": \"SAT\", \"available\": false },\n    { \"dayOfWeek\": \"SUN\", \"available\": false }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/work-schedule/me"
+          },
+          "description": "Send `{ \"days\": [] }` to clear. Each `dayOfWeek` at most once. When `available` is true, `endTime` must be after `startTime`."
+        },
+        {
+          "name": "GET /api/v1/work-schedule/members/:userId (OWNER/ADMIN)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/work-schedule/members/{{stylistUserId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tenant (session)",
+      "description": "Requires Bearer. Resolves salon from **active organization** on the session (`POST .../organization/set-active`). Optional `x-salon-id` overrides — omitted here so Postman matches session-only flow.",
       "item": [
         {
           "name": "GET /api/v1/workspace",
@@ -179,7 +301,6 @@
             "method": "GET",
             "header": [
               { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
-              { "key": "x-salon-id", "value": "{{salonId}}" },
               { "key": "Origin", "value": "{{origin}}" }
             ],
             "url": "{{baseUrl}}/api/v1/workspace"
@@ -193,7 +314,6 @@
             "header": [
               { "key": "Content-Type", "value": "application/json" },
               { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
-              { "key": "x-salon-id", "value": "{{salonId}}" },
               { "key": "Origin", "value": "{{origin}}" }
             ],
             "body": {
@@ -209,7 +329,6 @@
             "method": "GET",
             "header": [
               { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
-              { "key": "x-salon-id", "value": "{{salonId}}" },
               { "key": "Origin", "value": "{{origin}}" }
             ],
             "url": "{{baseUrl}}/api/v1/business"
@@ -222,7 +341,6 @@
             "header": [
               { "key": "Content-Type", "value": "application/json" },
               { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
-              { "key": "x-salon-id", "value": "{{salonId}}" },
               { "key": "Origin", "value": "{{origin}}" }
             ],
             "body": {
@@ -238,12 +356,67 @@
             "method": "GET",
             "header": [
               { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
-              { "key": "x-salon-id", "value": "{{salonId}}" },
               { "key": "Origin", "value": "{{origin}}" }
             ],
             "url": "{{baseUrl}}/api/v1/appointments?from=2026-01-01&to=2026-12-31&take=100"
           },
           "description": "Optional query: `from`, `to` (ISO dates), `take` (1–500). Omit query for defaults."
+        },
+        {
+          "name": "POST /api/v1/appointments",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"clientId\": \"{{clientId}}\",\n  \"startAt\": \"2026-06-15T14:00:00.000Z\",\n  \"endAt\": \"2026-06-15T15:30:00.000Z\",\n  \"status\": \"BOOKED\",\n  \"seriesId\": null,\n  \"color\": \"#E91E8C\",\n  \"isParked\": false,\n  \"bookingNotes\": \"First visit\",\n  \"primaryStylistId\": null,\n  \"consultation\": {\n    \"techniqueNotes\": [\"Balayage\", \"Root melt\"],\n    \"personalNotes\": \"Prefers warm tones\",\n    \"durationMin\": 45\n  },\n  \"services\": [\n    {\n      \"serviceId\": \"{{serviceId}}\",\n      \"nameSnapshot\": \"Full color\",\n      \"priceCentsSnapshot\": 12000,\n      \"completed\": false,\n      \"orderIndex\": 0\n    }\n  ],\n  \"productsUsed\": [\n    {\n      \"brandSnapshot\": \"Olaplex.\",\n      \"nameSnapshot\": \"No.3\",\n      \"priceCentsSnapshot\": 2800\n    }\n  ],\n  \"productRecommendations\": [\n    {\n      \"nameSnapshot\": \"Bond oil\",\n      \"reason\": \"After lightening\"\n    }\n  ],\n  \"enhancement\": {\n    \"title\": \"Gloss refresh\",\n    \"suggestion\": \"Book in 4 weeks\",\n    \"accepted\": null\n  },\n  \"nextVisitPlan\": {\n    \"suggestedAfterWeeks\": 4,\n    \"suggestedServiceNameSnapshot\": \"Toner\",\n    \"note\": \"Text reminder\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/appointments"
+          },
+          "description": "Optional nested blocks: `consultation`, `services` (max 50; `serviceId` must be this salon), `productsUsed` / `productRecommendations` (`productId` optional, must be this salon), `enhancement`, `nextVisitPlan`. Omit any block you do not need. Response includes all relations."
+        },
+        {
+          "name": "GET /api/v1/appointments/:appointmentId",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}"
+          }
+        },
+        {
+          "name": "PATCH /api/v1/appointments/:appointmentId",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startAt\": \"2026-06-15T15:00:00.000Z\",\n  \"endAt\": \"2026-06-15T16:00:00.000Z\",\n  \"status\": \"BOOKED\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}"
+          }
+        },
+        {
+          "name": "DELETE /api/v1/appointments/:appointmentId",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}"
+          },
+          "description": "204 on success; cascades related rows per Prisma."
         },
         {
           "name": "PATCH /api/v1/salon (OWNER/ADMIN — plan)",
@@ -252,7 +425,6 @@
             "header": [
               { "key": "Content-Type", "value": "application/json" },
               { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
-              { "key": "x-salon-id", "value": "{{salonId}}" },
               { "key": "Origin", "value": "{{origin}}" }
             ],
             "body": {
@@ -262,6 +434,100 @@
             "url": "{{baseUrl}}/api/v1/salon"
           },
           "description": "`plan`: `FREE` | `PRO`."
+        }
+      ]
+    },
+    {
+      "name": "Services",
+      "description": "**Tenant:** Bearer + active org (set-active). **Public:** no auth — `salonSlug` = `Salon.slug`. Copy a service `id` into `serviceId` for get/patch/delete.",
+      "item": [
+        {
+          "name": "GET /api/v1/services (list catalog)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/services"
+          },
+          "description": "All services for the current salon; includes `assignedUser` when set."
+        },
+        {
+          "name": "GET /api/v1/services/:serviceId",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/services/{{serviceId}}"
+          },
+          "description": "Set `serviceId` from list response."
+        },
+        {
+          "name": "POST /api/v1/services (create)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Women's Haircut\",\n  \"description\": \"Cut and style\",\n  \"durationMin\": 45,\n  \"priceCents\": 6500,\n  \"priceType\": \"FIXED\",\n  \"calendarColor\": \"#FA1BFE\",\n  \"requireDeposit\": false,\n  \"depositCents\": null,\n  \"assignedUserId\": null\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/services"
+          },
+          "description": "`priceType`: `FIXED` | `STARTS_FROM` | `VARIES`. `assignedUserId`: optional cuid of a salon member."
+        },
+        {
+          "name": "PATCH /api/v1/services/:serviceId (update)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Women's Haircut — updated\",\n  \"priceCents\": 7000,\n  \"durationMin\": 50\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/services/{{serviceId}}"
+          },
+          "description": "Partial body; fields optional."
+        },
+        {
+          "name": "DELETE /api/v1/services/:serviceId",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{bearerToken}}" },
+              { "key": "Origin", "value": "{{origin}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/services/{{serviceId}}"
+          },
+          "description": "204 No Content on success."
+        },
+        {
+          "name": "Public — GET /api/v1/public/salons/:salonSlug/services",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Origin", "value": "{{origin}}" }],
+            "url": "{{baseUrl}}/api/v1/public/salons/{{salonSlug}}/services"
+          },
+          "description": "No auth. `{ data: Service[], salon: { id, name, slug } }`."
+        },
+        {
+          "name": "Public — GET /api/v1/public/salons/:salonSlug/services/:serviceId",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Origin", "value": "{{origin}}" }],
+            "url": "{{baseUrl}}/api/v1/public/salons/{{salonSlug}}/services/{{serviceId}}"
+          },
+          "description": "Single service for booking UI."
         }
       ]
     },

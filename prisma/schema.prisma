@@ -81,6 +81,8 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Better Auth organization plugin (active workspace)
   activeOrganizationId String?
+  /// Optional explicit salon tenant; API also resolves salon from active org when unset.
+  activeSalonId String?
 
   @@unique([token])
   @@index([userId])
@@ -391,13 +393,17 @@ model Appointment {
   updatedAt DateTime @updatedAt
 
   consultation             AppointmentConsultation?
+  media                    AppointmentMedia?
   services                 AppointmentService[]
   productsUsed             AppointmentProductUsed[]
   productRecommendations   AppointmentProductRecommendation[]
   enhancement              AppointmentEnhancement?
   nextVisitPlan            AppointmentNextVisitPlan?
+  bookedAsNextFor          AppointmentNextVisitPlan[] @relation("BookedNextAppointment")
   checkout                 Checkout?
   paymentLogs              PaymentLog[]
+  careCardFeedback         AppointmentCareCardFeedback?
+  rampPost                 AppointmentRampPost?
 
   @@index([salonId, startAt])
   @@index([clientId, startAt])
@@ -509,10 +515,52 @@ model AppointmentNextVisitPlan {
   suggestedServiceNameSnapshot String?
   note                         String?
 
+  bookedAppointmentId String?
+  bookedAppointment   Appointment? @relation("BookedNextAppointment", fields: [bookedAppointmentId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([bookedAppointmentId])
+}
+
+model AppointmentMedia {
+  appointmentId String @id
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  beforeUrl String?
+  afterUrl  String?
+  beforeCapturedAt DateTime?
+  afterCapturedAt  DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
+model AppointmentCareCardFeedback {
+  appointmentId String @id
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  rating  Int
+  ratedAt DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model AppointmentRampPost {
+  appointmentId String @id
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  caption     String
+  referralUrl String
+  tags        String[] @default([])
+
+  copiedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
 // -----------------------------
 // Checkout / payments (future)
 // -----------------------------
